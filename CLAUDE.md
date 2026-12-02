@@ -17,7 +17,7 @@ Contesto per lavorare su questo progetto con Claude Code.
 - **Font**: EB Garamond (titoli) e Inter (testo) sono incorporati in base64 nei due `@font-face` all'inizio di `<style>`. Devono restare DENTRO `<style>` e la prima riga del file deve restare `<!doctype html>` (una versione precedente li aveva inseriti dentro il doctype: pagina in quirks mode e font mai caricati).
 - **Navigazione**: sidebar con `.navbtn[data-tab]`; `switchTab(t)` mostra/nasconde le `<section id="tab-...">`. Su mobile (<780px) la sidebar diventa barra in basso.
 - **Dati**: array JS dentro lo script (`BRANI`, `LEZIONI`, `GLOSSARIO`, `INFO`, `GENRE_EVO`, `ARTIST_EVO`, più `LYRICS` e `STEMMAP` indicizzati per trackId, e `GENRE_FAMILIES`/`GENRE_GRAD` per famiglie e colori di genere).
-- **Stato dei dati (set 2026)**: ~507 brani. Solo una manciata (i primi dell'array, con `preview`, `produttore`, `playlist` valorizzati) sono analisi curate a mano; gli altri ~500 vengono da import in blocco dalle playlist Spotify, con testi generati da template (`oneline` tipo "Nu disco in…", frasi con "Strumentalità 0.72") e spesso senza cover, preview, produttore, playlist e struttura. Tenerne conto: le funzioni che dipendono da `preview` (quiz audio, play-along) funzionano solo sui brani curati.
+- **Stato dei dati (dic 2026)**: 508 brani. `isCurato(b)` distingue le analisi curate (campo `livello:"curato"`, oppure i vecchi brani con `preview`+`produttore`+`playlist`) da quelle generate dall'import in blocco da Spotify (testi da template, spesso senza cover/preview/produttore). Le curate sono 18: hanno badge "✦ Curato", uno scaffale in home e la riga fonti; le automatiche mostrano un avviso nella scheda. Il tag "Analisi curata"/"Analisi automatica" (categoria `livello`) le filtra. Le funzioni che dipendono da `preview` (quiz audio, play-along) funzionano solo sui brani con anteprima.
 - **Render**: tutto è generato via template literal in funzioni `render*`/`*HTML`.
 
 ### Modello dati — oggetto in `BRANI`
@@ -37,7 +37,9 @@ Contesto per lavorare su questo progetto con Claude Code.
   mood:[...], contesto,                // mood + paragrafo atmosfera
   playlist:[["Titolo","Artista"],...], // consigliati (link ricerca Spotify)
   ascolta:[...], simili:[...], tags:[...],
-  camelot:"8A"    // presente sui brani importati in blocco
+  camelot:"8A",   // presente sui brani importati in blocco
+  livello:"curato", // facoltativo: scheda scritta/verificata a mano
+  fonti:["https://..."] // facoltativo: link usati per l'analisi curata (mostrati nella scheda)
 }
 ```
 `GENRE_EVO` = {nome, radici[], timeline[], mondo[]}. `ARTIST_EVO` = { "Nome":{influenze[], eredita[], fasi[[anno,desc]], nota} }.
@@ -51,20 +53,22 @@ Contesto per lavorare su questo progetto con Claude Code.
 - `newQuiz()/answer()/qWrap()` — ear-training.
 - `playPreview(i)/togglePlay()` — mini-player. `setTheme(t)/toggleTheme()` — temi.
 - `renderCostellazione()` — grafo a forze su canvas. `renderMixFor()` — vista Mix (compatibilità Camelot/BPM). `paInit()` — play-along sull'anteprima. `toggleFav()/favSet()` — preferiti.
+- `isCurato(b)` — livello dell'analisi. `splitArtisti(name)` — divide "A, B" / "A & B" / "feat." per agganciare `ARTIST_EVO`. `lezLink(testo)` — rende cliccabili i "Titolo — Artista" citati nelle lezioni. `GRID_PAGE`/`renderMore()`/`gridStop()` — griglia a caricamento progressivo (40 per volta).
 
 ## Come aggiungere un brano (task ricorrente)
 1. Recupera dati reali: tonalità/BPM/produttore (fonti tipo songbpm, tunebat, Wikipedia) e copertina/preview/trackId (da Spotify).
-2. Aggiungi un oggetto **in cima** all'array `BRANI` con TUTTI i campi sopra (rispetta i nomi).
+2. Aggiungi un oggetto **in cima** all'array `BRANI` con TUTTI i campi sopra (rispetta i nomi), con `livello:"curato"` e `fonti:[...]` se l'analisi è verificata.
 3. Facoltativo: crea la scheda `schede/AAAA-MM-GG_Artista_Titolo.md` (segui `schede/_TEMPLATE.md`).
 4. Se l'artista è nuovo, aggiungi una voce a `ARTIST_EVO`.
 5. Glossario/lezioni si espandono se compaiono termini nuovi.
 
-## Validazione (niente test runner)
-C'è `_smoke.js` in cartella (non versionato: `.gitignore` esclude `_*`) che stubba il DOM e chiama le funzioni principali: `node _smoke.js`. Come minimo controlla che lo script sia sintatticamente valido prima di salvare, es. estrai il blocco `<script>` ed esegui con stub del DOM in Node:
-```bash
-node -e "const h=require('fs').readFileSync('index.html','utf8');new Function(h.match(/<script>([\s\S]*?)<\/script>/)[1]); console.log('parse OK')"
-```
-(Per un test runtime più completo, stubbare `document`/`Audio` e chiamare `openSheet(0)`, `renderStats()`, ecc.)
+## Test e validazione
+`npm test` (nessuna dipendenza) esegue:
+- `tests/smoke.js` — stubba il DOM, esegue lo script principale, rende tutte le viste e apre `openSheet` su ogni brano.
+- `scripts/validate.js` — controlla i dati: campi obbligatori e trackId duplicati sono errori (exit 1); duplicati titolo+artista, metriche fuori 0-100, struttura che non somma ~100, URL non https sono warning (`--verbose` per l'elenco).
+GitHub Actions (`.github/workflows/check.yml`) li lancia a ogni push. Entrambi leggono il PRIMO `<script>` di `index.html`: la registrazione del service worker sta apposta in uno `<script>` separato in fondo.
+
+Per applicare modifiche a molti brani senza riscrivere il file a mano conviene uno script Node che individua gli oggetti di `BRANI` (scansione delle parentesi che salta le stringhe), li valuta, cambia i campi e li riserializza con `JSON.stringify`: così si tocca solo il brano interessato. Attenzione: nel checkout di Windows `index.html` ha fine riga CRLF.
 
 ## Vincoli (importante)
 - Deve restare **un singolo `index.html` autosufficiente**, apribile offline e pubblicabile come pagina statica.
@@ -76,13 +80,14 @@ node -e "const h=require('fs').readFileSync('index.html','utf8');new Function(h.
 ## Deploy
 GitHub Pages dal branch `main` del repo `mingo86/sonoteca`: https://mingo86.github.io/sonoteca/. Dopo ogni modifica approvata: commit + push (il sito si aggiorna da solo in 1-2 minuti). Per provare in locale: `python -m http.server 8099 --directory Corso-Musica` dalla cartella padre (vedi `.claude/launch.json`).
 
+**PWA/offline**: `sw.js` mette in cache la shell (network-first per le pagine, quindi gli aggiornamenti arrivano da soli) e le copertine (max 300); le anteprime audio non vanno mai in cache. Se cambi `manifest.webmanifest` o `icons/`, incrementa `VERSION` in `sw.js`.
+
 In cartella ci sono anche `index.redesign.html`, `_index.bak.html` e decine di `_*.json` (output della pipeline di import da Spotify, non versionati): sono residui, non vanno usati come sorgente.
 
-## Idee / roadmap (priorità da valutazione del 2 set 2026)
-1. Layout mobile: sotto 780px la sidebar deve diventare barra in basso (oggi resta un pannello a tutto schermo sopra il contenuto).
-2. Rendering progressivo della griglia (oggi 507 card in un colpo, ~17k nodi DOM).
-3. Campo `livello: "curato" | "auto"` sui brani, badge e filtro; testi automatici etichettati come tali.
-4. Estrarre i dati in file separati (`data/brani.js`, `data/evo.js`) caricati con `<script src>`, più script di validazione (campi obbligatori, duplicati, genere in tassonomia).
-5. Normalizzare i generi (266 stringhe distinte) sulle famiglie di `GENRE_FAMILIES`; separare gli artisti multipli ("A, B") così le voci `ARTIST_EVO` si agganciano.
-6. Recuperare cover e anteprime mancanti (API pubbliche Deezer/iTunes).
-7. Poi: copertine nelle playlist consigliate; esempi cliccabili nei diagrammi evoluzione; emozione dominante come chip sulle card; mappa del mondo per le scene regionali.
+## Idee / roadmap (aggiornata dic 2026)
+Fatto: doctype e font, mobile con barra in basso, griglia progressiva, livello curato/auto, card accessibili da tastiera, PWA offline, test + validatore in CI, 5 lezioni nuove (8-12) con brani cliccabili, +30 termini di glossario, 84 generi riclassificati, 12 analisi curate.
+1. Continuare a curare brani (oggi 18 su 508): famiglie ancora senza curati sono melodic techno, techno, deep house e jazz standards.
+2. Cover e anteprime mancanti: integrare i risultati di iTunes Search (URL `artworkUrl` e `previewUrl` stabili; NON Deezer, le sue anteprime scadono).
+3. Estrarre i dati in file separati (`data/brani.js`, `data/evo.js`) caricati con `<script src>` (il service worker li metterebbe in cache), aggiornando test e validatore.
+4. `ARTIST_EVO`: ~127 voci orfane e ~250 artisti senza genealogia; `struttura` assente su ~160 brani.
+5. Poi: copertine nelle playlist consigliate; esempi cliccabili nei diagrammi evoluzione; emozione dominante come chip sulle card; mappa del mondo per le scene regionali.
